@@ -1,3 +1,71 @@
+# Point-LIO ROS 2 · RoboSense E1R
+
+本仓库基于 [dfloreaa/point_lio_ros2](https://github.com/dfloreaa/point_lio_ros2)，增加了 **RoboSense E1R 与外部 IMU 联合建图**的配置和点云处理逻辑。建图时可以直接订阅雷达的三维坐标，保存点云时可自动生成二维栅格地图。
+
+[本仓库的改动](#本仓库的改动) · [启动 E1R](#启动-e1r) · [保存地图](#保存地图) · [上游 README 原文](#upstream-readme)
+
+## 本仓库的改动
+
+| 功能 | 实现与使用方式 |
+| --- | --- |
+| E1R 点云预处理 | 在 [preprocess.h](src/preprocess.h) 和 [preprocess.cpp](src/preprocess.cpp) 中新增 `ROBOSENSE` 分支（`lidar_type: 6`）。读取每个点的 `timestamp`，以首点为基准计算帧内时间偏移，并按采样间隔和盲区距离筛选点。 |
+| Livox 输入 | 在 [laserMapping.cpp](src/laserMapping.cpp) 中按消息类型选择订阅方式。`lidar_type: 1` 接收 `livox_ros_driver2/msg/CustomMsg`，`7` 接收带 `timestamp` 的 `PointCloud2`。[Mid-360 配置](config/mid360.yaml) 默认使用 `1`。 |
+| IMU 订阅 | 将 IMU 订阅的可靠性策略改为 `BEST_EFFORT`，可接收使用该策略发布的传感器数据。 |
+| 雷达位置 | 在建图模式（`odom_only: false`）下新增 `/pos_LiD`。节点根据 IMU 位姿和雷达相对 IMU 的平移外参计算雷达原点在世界坐标系中的位置，以 `geometry_msgs/msg/Vector3` 发布。 |
+| 二维地图 | 在 [laserMapping.cpp](src/laserMapping.cpp) 的点云保存流程中加入高度裁剪、统计滤波、半径滤波和 XY 平面投影。另提供[独立点云处理工具](PCD/point_cloud_tools/)和 [Nav2 参数示例](nva/nav2_params.yaml)。 |
+
+## 启动 E1R
+
+[启动文件](launch/mapping_E1R.launch.py) 加载 [E1R.yaml](config/E1R.yaml)，默认开启 RViz。请先启动雷达和 IMU 驱动，并核对以下输入。
+
+| 输入 | 默认话题 | 消息类型 |
+| --- | --- | --- |
+| E1R 点云 | `/rslidar_points` | `sensor_msgs/msg/PointCloud2` |
+| D457 IMU | `/D457/camera/imu` | `sensor_msgs/msg/Imu` |
+
+首次运行前，请核对三项配置。
+
+- 确认**点云字段**与驱动输出一致。程序按 `x/y/z/intensity`（`float32`）、`ring`（`uint16`）和 `timestamp`（`float64`）解析点云。
+- 检查雷达与 IMU 的**时间同步**，并核对 `time_lag_imu_to_lidar`。当前 [robosense_handler](src/preprocess.cpp) 在 `timestamp_unit: 2` 下将时间戳差值直接作为毫秒数使用。若驱动输出以秒或微秒为单位，请先核对换算，确保帧内偏移以毫秒表示。
+- 核对 **IMU 单位和外参**。根据加速度单位设置 `acc_norm`。默认关闭在线外参估计，更换安装位置后需将 `extrinsic_R` 和 `extrinsic_T` 替换为实际标定值。
+
+以下命令以 ROS 2 Humble 为例。除上游列出的 PCL 和 Eigen 等依赖外，还需安装 OpenCV 开发包。即使只使用 E1R，编译时也需要加载已构建的 `livox_ros_driver2` 工作空间。
+
+```bash
+source /opt/ros/humble/setup.bash
+source ~/livox_ws/install/setup.bash  # 替换为本机的 Livox 工作空间路径
+
+mkdir -p ~/point_lio_ws/src
+cd ~/point_lio_ws
+git clone https://github.com/Ethan-Robotics-W/Point_lio_ros2_E1R.git src/point_lio_ros2
+colcon build --symlink-install --packages-select point_lio
+source install/setup.bash
+ros2 launch point_lio mapping_E1R.launch.py
+```
+
+无需可视化时，在启动命令末尾加上 `rviz:=false`。建图开始后，可在另一个已加载 ROS 2 环境的终端运行 `ros2 topic echo /pos_LiD` 查看雷达的 X、Y、Z 坐标。该消息只包含位置，如需姿态，请订阅里程计话题 `/aft_mapped_to_init`。
+
+## 保存地图
+
+[E1R.yaml](config/E1R.yaml) 默认设置 `pcd_save.pcd_save_en: true` 和 `pcd_save.interval: -1`。节点会在内存中累积点云。按 `Ctrl+C` 正常退出时，如果缓存中有点云，程序会将以下文件写入源码包的 [PCD/](PCD/) 目录。再次运行会覆盖同名文件，请提前备份。
+
+| 文件 | 内容 |
+| --- | --- |
+| `scans.pcd` | 累积的世界坐标系点云 |
+| `final_map_height_filtered.pcd` | 保留 Z 坐标在 −0.7 至 1.0 m 范围内的点 |
+| `final_map_static.pcd` | 经过统计滤波和半径滤波的点云 |
+| `final_map.pgm`、`final_map.yaml` | 分辨率为 0.05 m/像素的二维投影图及其地图参数 |
+
+长时间建图时，可将 `pcd_save.interval` 设为正整数，每隔指定帧数保存一段。每段输出 `scans_N.pcd` 和以 `map_N` 为前缀的文件，默认高度范围为 −1.5 至 0.8 m。退出时的 `final_map` 只处理剩余点云，不会合并已保存的各段。
+
+将地图用于 Nav2 前，请核对障碍物颜色和地图方向。当前建图节点把有点的像素写为白色，Y 坐标直接对应图像行号，生成的 YAML 设置为 `negate: 0`。
+
+---
+
+<a id="upstream-readme"></a>
+
+**上游 README 原文**（下文保留原项目的仓库地址和启动示例。使用 E1R 请参考上方说明。）
+
 # Point-LIO-ROS2 (with Unitree Unilidar L1/L2 support)
 ## Point-LIO: Robust High-Bandwidth Lidar-Inertial Odometry
 
