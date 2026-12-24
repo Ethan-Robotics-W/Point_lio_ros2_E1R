@@ -1,0 +1,8 @@
+/.idea/
+/cmake-build-debug/
+*.pcd
+/Log/pos_log.csv
+.vscode/
+build/
+/PCD.tar.xz
+/PCD/point_cloud_tools.tar.xz
