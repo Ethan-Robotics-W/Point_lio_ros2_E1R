@@ -1,6 +1,11 @@
 # Point-LIO ROS 2 · RoboSense E1R
 
-本仓库基于 [dfloreaa/point_lio_ros2](https://github.com/dfloreaa/point_lio_ros2)，增加了 **RoboSense E1R 与外部 IMU 联合建图**的配置和点云处理逻辑。建图时可以直接订阅雷达的三维坐标，保存点云时可自动生成二维栅格地图。
+> **项目属性**：公司项目（独立完成）  
+> **部署平台**：NVIDIA Jetson AGX Orin 64GB 开发板，已完成部署与建图测试  
+> **独立完成内容**：RoboSense E1R 点云接入与预处理、外部 IMU 适配、雷达位置发布、3D→2D 栅格地图生成与端侧部署  
+> **说明**：本仓库为作者在职期间独立完成的公司项目技术整理，仅用于技术展示与存档；上游开源项目署名与许可证保持不变。
+
+本项目基于 [dfloreaa/point_lio_ros2](https://github.com/dfloreaa/point_lio_ros2)，增加了 **RoboSense E1R 与外部 IMU 联合建图**的配置和点云处理逻辑。建图时可以直接订阅雷达的三维坐标，保存点云时可自动生成二维栅格地图。项目已在 **NVIDIA Jetson AGX Orin 64GB** 开发板上完成部署与建图测试。
 
 [本仓库的改动](#本仓库的改动) · [启动 E1R](#启动-e1r) · [保存地图](#保存地图) · [上游 README 原文](#upstream-readme)
 
